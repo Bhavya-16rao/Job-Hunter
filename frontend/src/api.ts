@@ -106,15 +106,6 @@ export const api = {
       lastSyncedAt: string;
     }>(`/jobs?${qs.toString()}`);
   },
-  createJob(payload: Record<string, unknown>) {
-    return request<{ message: string; job: import('./types').JobPosting }>('/jobs', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-  deleteJob(jobId: string) {
-    return request<{ message: string }>(`/jobs/${jobId}`, { method: 'DELETE' });
-  },
   syncJobs(query = '') {
     return request<{ message: string; syncedCount: number; syncedAt: string }>('/jobs/sync', {
       method: 'POST',

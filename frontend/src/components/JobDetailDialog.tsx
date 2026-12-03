@@ -16,7 +16,6 @@ import {
   MapPin,
   Sliders,
   Sparkles,
-  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -35,13 +34,11 @@ interface JobDetailDialogProps {
   savedResumeName: string;
   isSaved: boolean;
   isAuthenticated: boolean;
-  currentUserId: string | null;
   currentAppStatus: ApplicationStatus | null;
   resumes: ResumeVersion[];
   onClose: () => void;
   onToggleSave: (jobId: string) => void;
   onStatusChange: (jobId: string, status: ApplicationStatus) => void;
-  onDeletePostedJob: (jobId: string) => void;
   onResumeUpdated: (
     text: string,
     fileName: string,
@@ -69,13 +66,11 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
   savedResumeName,
   isSaved,
   isAuthenticated,
-  currentUserId,
   currentAppStatus,
   resumes,
   onClose,
   onToggleSave,
   onStatusChange,
-  onDeletePostedJob,
   onResumeUpdated,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -311,7 +306,6 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
   const deadlineInfo = formatDeadlineBadge(job.deadline);
   const displayScore = result ? simulatedScore : 0;
   const ringColor = displayScore >= 75 ? '#4f46e5' : displayScore >= 55 ? '#d97706' : '#be123c';
-  const canDeletePosted = Boolean(currentUserId && job.postedBy && job.postedBy === currentUserId);
 
   return (
     <dialog
@@ -393,17 +387,6 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
             <Bookmark size={16} fill={isSaved ? 'currentColor' : 'none'} />
             {isSaved ? 'Saved' : 'Save'}
           </button>
-          {canDeletePosted && (
-            <button
-              type="button"
-              className="icon-btn"
-              title="Delete your posted job"
-              aria-label="Delete your posted job"
-              onClick={() => onDeletePostedJob(job.id)}
-            >
-              <Trash2 size={16} color="var(--text-danger)" />
-            </button>
-          )}
           <button type="button" className="icon-btn" aria-label="Close job details" onClick={onClose}>
             <X size={18} />
           </button>

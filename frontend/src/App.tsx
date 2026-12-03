@@ -10,7 +10,6 @@ import {
   Kanban,
   LogOut,
   MapPin,
-  PlusCircle,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -22,7 +21,6 @@ import type { ApplicationItem, ApplicationStatus, JobPosting, ResumeVersion, Use
 import { AuthPage } from './components/AuthPage';
 import { JobDetailDialog } from './components/JobDetailDialog';
 import { ResumeDialog } from './components/ResumeDialog';
-import { PostJobDialog } from './components/PostJobDialog';
 import { ApplicationTrackerView } from './components/ApplicationTrackerView';
 
 const QUICK_SKILLS = [
@@ -97,7 +95,6 @@ export function App() {
   const [activeView, setActiveView] = useState<'explore' | 'tracker'>('explore');
 
   const [resumeDialogOpen, setResumeDialogOpen] = useState(false);
-  const [postJobOpen, setPostJobOpen] = useState(false);
   const [selectedJob, setSelectedJob] = useState<JobPosting | null>(null);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
 
@@ -304,17 +301,6 @@ export function App() {
     }
   };
 
-  const handleDeletePostedJob = async (jobId: string) => {
-    try {
-      await api.deleteJob(jobId);
-      setSelectedJob(null);
-      setJobs((prev) => prev.filter((j) => j.id !== jobId));
-      showToast('Job posting removed.');
-    } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Could not delete job.');
-    }
-  };
-
   const handleLogout = async () => {
     await api.logout().catch(() => {});
     setStoredToken(null);
@@ -442,16 +428,6 @@ export function App() {
           </div>
 
           <div className="topbar-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ minHeight: '36px', padding: '0.35rem 0.75rem', fontSize: '0.82rem' }}
-              onClick={() => setPostJobOpen(true)}
-            >
-              <PlusCircle size={15} />
-              Post Job
-            </button>
-
             <button
               type="button"
               className="btn btn-secondary"
@@ -916,28 +892,17 @@ export function App() {
         onResumeCleared={handleResumeCleared}
       />
 
-      <PostJobDialog
-        open={postJobOpen}
-        onClose={() => setPostJobOpen(false)}
-        onJobCreated={(newJob) => {
-          setJobs((prev) => [newJob, ...prev]);
-          showToast(`Published "${newJob.title}" at ${newJob.company}!`);
-        }}
-      />
-
       <JobDetailDialog
         job={selectedJob}
         savedResumeText={resumeText}
         savedResumeName={resumeFileName}
         isSaved={Boolean(selectedJob && user.savedJobIds.includes(selectedJob.id))}
         isAuthenticated={Boolean(user)}
-        currentUserId={user.id}
         currentAppStatus={selectedJobStatus}
         resumes={resumeVault}
         onClose={() => setSelectedJob(null)}
         onToggleSave={handleToggleSave}
         onStatusChange={handleStatusChange}
-        onDeletePostedJob={handleDeletePostedJob}
         onResumeUpdated={handleResumeSaved}
       />
     </div>
