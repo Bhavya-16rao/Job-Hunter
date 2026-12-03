@@ -88,6 +88,35 @@ const userSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    savedSearches: {
+      type: [
+        new mongoose.Schema(
+          {
+            name: { type: String, required: true, trim: true, maxlength: 80 },
+            q: { type: String, default: '' },
+            skill: { type: String, default: '' },
+            role: { type: String, default: 'All' },
+            location: { type: String, default: 'All' },
+            minPackage: { type: Number, default: 0 },
+            remoteOnly: { type: Boolean, default: false },
+            emailAlert: { type: Boolean, default: true },
+            createdAt: { type: Date, default: Date.now },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+    },
+    followedCompanies: {
+      type: [String],
+      default: [],
+    },
+    weeklyGoal: {
+      type: Number,
+      default: 5,
+      min: 1,
+      max: 50,
+    },
   },
   { timestamps: true }
 );

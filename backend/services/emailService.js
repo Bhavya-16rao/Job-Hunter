@@ -143,3 +143,39 @@ export async function sendDeadlineReminderEmail({ to, name, jobs }) {
     text,
   });
 }
+
+export async function sendSavedSearchDigestEmail({ to, name, searchName, jobs }) {
+  const rows = jobs
+    .slice(0, 8)
+    .map((j) => {
+      const deadlineStr = new Date(j.deadline).toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+      });
+      return `
+        <li style="margin-bottom: 12px; padding: 12px 14px; background: #1e293b; border-radius: 10px; border: 1px solid #334155;">
+          <div style="font-weight: 700; color: #ffffff; font-size: 15px;">${j.title} — ${j.company}</div>
+          <div style="color: #a5b4fc; font-size: 13px; margin-top: 4px;">${j.location} · ${j.packageDisplay} · Closes ${deadlineStr}</div>
+        </li>
+      `;
+    })
+    .join('');
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px; background: #0f172a; color: #f8fafc; border-radius: 16px;">
+      <div style="margin-bottom: 18px;">
+        <span style="display: inline-block; padding: 6px 12px; background: #4f46e5; color: #ffffff; font-weight: 700; border-radius: 8px; font-size: 12px;">SAVED SEARCH ALERT</span>
+      </div>
+      <h1 style="font-size: 20px; margin: 0 0 10px;">Matches for "${searchName}"</h1>
+      <p style="font-size: 14px; color: #cbd5e1; margin: 0 0 18px;">Hi ${name || 'there'}, here are the latest live jobs matching your saved search:</p>
+      <ul style="list-style: none; padding: 0; margin: 0;">${rows}</ul>
+    </div>
+  `;
+  const text = `Job Hunter Matches for ${searchName}: ${jobs.slice(0, 8).map((j) => `${j.title} at ${j.company} (${j.packageDisplay})`).join('; ')}`;
+  return dispatchEmail({
+    to,
+    subject: `Job Hunter Alert: ${jobs.length} matches for "${searchName}"`,
+    html,
+    text,
+  });
+}

@@ -1,4 +1,5 @@
 import { Job } from '../models/Job.js';
+import { detectJobLanguage } from './translationService.js';
 
 const KNOWN_SKILLS = [
   'React', 'Next.js', 'TypeScript', 'JavaScript', 'Node.js', 'Express', 'MongoDB',
@@ -628,6 +629,7 @@ async function fetchRemotiveJobs(query = '') {
       responsibilities: [],
       requirements: [],
       applyUrl: item.url || '',
+      language: detectJobLanguage(item.title, cleanDesc),
     };
   });
 }
@@ -674,6 +676,7 @@ async function fetchArbeitnowJobs() {
       responsibilities: [],
       requirements: [],
       applyUrl: item.url || '',
+      language: detectJobLanguage(item.title, cleanDesc),
     };
   });
 }

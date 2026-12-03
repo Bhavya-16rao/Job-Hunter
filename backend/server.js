@@ -8,6 +8,7 @@ import authRoutes from './routes/authRoutes.js';
 import jobRoutes from './routes/jobRoutes.js';
 import atsRoutes from './routes/atsRoutes.js';
 import applicationRoutes, { runScheduledDeadlineReminders } from './routes/applicationRoutes.js';
+import toolsRoutes from './routes/toolsRoutes.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -49,6 +50,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/jobs', jobRoutes);
 app.use('/api/ats', atsRoutes);
 app.use('/api/applications', applicationRoutes);
+app.use('/api/tools', toolsRoutes);
 
 async function start() {
   await connectDB();

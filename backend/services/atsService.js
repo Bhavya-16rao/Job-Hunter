@@ -145,6 +145,39 @@ function computeDeterministicAts(resumeText, job) {
     improvements.push('Mirror exact phrasing from the job requirements in your top 2 experience entries to maximize ATS parser ranking.');
   }
 
+  const sectionAudit = [
+    {
+      section: 'Contact & Portfolio Links',
+      score: (hasEmail ? 50 : 15) + (hasLinks ? 50 : 0),
+      status: hasEmail && hasLinks ? 'Strong' : 'Needs Attention',
+      note: hasEmail && hasLinks
+        ? 'Email and GitHub/LinkedIn/portfolio links detected.'
+        : !hasEmail
+          ? 'Missing standard email address.'
+          : 'Add clickable GitHub, LinkedIn, or portfolio URLs.',
+    },
+    {
+      section: 'Technical Skills Alignment',
+      score: Math.round(skillRatio * 100),
+      status: skillRatio >= 0.7 ? 'Strong' : skillRatio >= 0.45 ? 'Moderate' : 'Low',
+      note: `Matched ${matchedKeywords.length} of ${targetTerms.length} role keywords.`,
+    },
+    {
+      section: 'Quantified Impact & Metrics',
+      score: (hasMetrics ? 65 : 20) + (hasActionVerbs ? 35 : 10),
+      status: hasMetrics && hasActionVerbs ? 'Strong' : 'Improve',
+      note: hasMetrics
+        ? 'Strong action verbs and measurable metrics found.'
+        : 'Add numbers (%, ms latency, users, revenue) to bullets.',
+    },
+    {
+      section: 'ATS Structure & Length',
+      score: goodLength ? 92 : wordCount < 180 ? 55 : 68,
+      status: goodLength ? 'Optimal' : 'Adjust Length',
+      note: `${wordCount} words (${goodLength ? 'ideal 1–2 page ATS density' : wordCount < 180 ? 'too brief—expand project impact' : 'dense—trim redundant lines'}).`,
+    },
+  ];
+
   return {
     atsScore,
     verdict,
@@ -159,6 +192,7 @@ function computeDeterministicAts(resumeText, job) {
       hasActionVerbs,
       goodLength,
     },
+    sectionAudit,
     tailoredBullets,
     improvements,
     engine: 'deterministic-ats',
@@ -268,6 +302,7 @@ Return a concise JSON assessment with:
         domainAndActionKeywords: parsed.missingDomainKeywords || baseline.categorizedMissing.domainAndActionKeywords,
       },
       sectionChecks: baseline.sectionChecks,
+      sectionAudit: baseline.sectionAudit,
       tailoredBullets: parsed.tailoredBullets?.length ? parsed.tailoredBullets : baseline.tailoredBullets,
       improvements: parsed.improvements?.length ? parsed.improvements : baseline.improvements,
       engine: usedModel,
@@ -432,5 +467,188 @@ Return JSON with an array "questions" where each item has:
         tip: 'Show data-driven decision making, empathy, and alignment around user/business goals.',
       },
     ],
+  };
+}
+
+export function extractSkillsFromJobText(text = '') {
+  const known = [
+    'React', 'Next.js', 'TypeScript', 'JavaScript', 'Node.js', 'Express', 'MongoDB',
+    'PostgreSQL', 'MySQL', 'Redis', 'Python', 'Django', 'FastAPI', 'Flask', 'Java',
+    'Spring Boot', 'Go', 'Rust', 'C++', 'AWS', 'Azure', 'GCP', 'Docker', 'Kubernetes',
+    'Terraform', 'CI/CD', 'GraphQL', 'REST API', 'Tailwind CSS', 'HTML', 'CSS',
+    'Machine Learning', 'Deep Learning', 'PyTorch', 'TensorFlow', 'NLP', 'LLM',
+    'LangChain', 'RAG', 'Pandas', 'NumPy', 'SQL', 'Power BI', 'Tableau', 'Spark',
+    'Kafka', 'Flutter', 'React Native', 'Swift', 'Kotlin', 'Cybersecurity', 'Linux',
+    'Git', 'Microservices', 'System Design', 'Playwright', 'Cypress', 'Jest', 'Figma',
+  ];
+  const lower = text.toLowerCase();
+  const found = known.filter((s) => {
+    const esc = s.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(^|[^a-z0-9])${esc}($|[^a-z0-9])`, 'i').test(lower);
+  });
+  return found.length ? found : ['Problem Solving', 'Git', 'REST API', 'System Design'];
+}
+
+export async function generateSkillRoadmap({ missingSkills = [], roleTitle = 'Software Engineer', company = '' }) {
+  const skills = missingSkills.filter(Boolean).slice(0, 6);
+  const targetList = skills.length ? skills : ['System Design', 'Docker', 'Automated Testing'];
+
+  const prompt = `Create a practical 3-week upskilling roadmap for a candidate targeting "${roleTitle}"${company ? ` at ${company}` : ''}.
+Focus specifically on closing these skill gaps: ${targetList.join(', ')}.
+Return JSON with an array "weeks" of 3 items, each having:
+- week (string, e.g. "Week 1")
+- focus (string, short title)
+- topics (array of 3-4 concrete topics to study)
+- miniProject (string, 1 hands-on deliverable they can add to their resume)`;
+
+  const aiOut = await generateWithGeminiFallback(prompt, {
+    type: Type.OBJECT,
+    properties: {
+      weeks: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            week: { type: Type.STRING },
+            focus: { type: Type.STRING },
+            topics: { type: Type.ARRAY, items: { type: Type.STRING } },
+            miniProject: { type: Type.STRING },
+          },
+          required: ['week', 'focus', 'topics', 'miniProject'],
+        },
+      },
+    },
+    required: ['weeks'],
+  });
+
+  if (aiOut?.text) {
+    try {
+      const parsed = JSON.parse(aiOut.text);
+      if (Array.isArray(parsed.weeks) && parsed.weeks.length > 0) {
+        return { weeks: parsed.weeks, engine: aiOut.engine };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return {
+    engine: 'smart-roadmap',
+    weeks: [
+      {
+        week: 'Week 1',
+        focus: `Core Foundations: ${targetList[0]}`,
+        topics: [
+          `Official docs & mental model of ${targetList[0]}`,
+          'Best practices, error handling & security patterns',
+          'Integration with your existing stack',
+        ],
+        miniProject: `Build a small production-style module using ${targetList[0]} and push clean README + tests to GitHub.`,
+      },
+      {
+        week: 'Week 2',
+        focus: `Applied Stack: ${targetList[1] || targetList[0]}`,
+        topics: [
+          `Real-world workflows with ${targetList[1] || 'CI/CD'}`,
+          'Performance benchmarking and debugging bottlenecks',
+          'Writing automated tests and observability metrics',
+        ],
+        miniProject: `Upgrade an existing portfolio project to incorporate ${targetList.slice(0, 2).join(' + ')} and measure latency/coverage.`,
+      },
+      {
+        week: 'Week 3',
+        focus: `Role Polish & Resume Proof (${targetList[2] || roleTitle})`,
+        topics: [
+          `Architecture trade-offs for ${roleTitle} interviews`,
+          'Quantifying your new project metrics for ATS bullets',
+          'Mock technical explanations and system walkthroughs',
+        ],
+        miniProject: `Deploy your upgraded project live and add 2 quantified ATS bullets covering ${targetList.slice(0, 3).join(', ')}.`,
+      },
+    ],
+  };
+}
+
+export async function conductMockInterviewTurn({ job, resumeText = '', history = [], candidateAnswer = '' }) {
+  const skills = (job.skills || []).slice(0, 5).join(', ');
+  const turnNumber = Math.floor(history.length / 2) + 1;
+
+  const transcript = history
+    .slice(-8)
+    .map((m) => `${m.role === 'interviewer' ? 'Interviewer' : 'Candidate'}: ${m.content}`)
+    .join('\n');
+
+  const prompt = candidateAnswer
+    ? `You are conducting a live technical interview for "${job.title}" at ${job.company} (skills: ${skills}).
+Conversation so far:
+${transcript}
+Candidate's latest answer: "${candidateAnswer}"
+
+Evaluate the answer constructively and ask the next crisp follow-up or next-stage question (question #${turnNumber + 1}).
+Return JSON:
+- score (integer 1-10)
+- feedback (2 concise sentences: what was strong + what to sharpen)
+- nextQuestion (1 clear interview question)`
+    : `You are starting a live technical interview for "${job.title}" at ${job.company} (skills: ${skills}).
+Candidate resume snippet: ${resumeText.slice(0, 800)}
+Return JSON:
+- score (integer 0)
+- feedback (brief welcoming 1-sentence instruction)
+- nextQuestion (a crisp opening technical or project deep-dive question tailored to ${job.title})`;
+
+  const aiOut = await generateWithGeminiFallback(prompt, {
+    type: Type.OBJECT,
+    properties: {
+      score: { type: Type.INTEGER },
+      feedback: { type: Type.STRING },
+      nextQuestion: { type: Type.STRING },
+    },
+    required: ['score', 'feedback', 'nextQuestion'],
+  });
+
+  if (aiOut?.text) {
+    try {
+      const parsed = JSON.parse(aiOut.text);
+      if (parsed.nextQuestion) {
+        return {
+          score: Number(parsed.score) || 0,
+          feedback: parsed.feedback || '',
+          nextQuestion: parsed.nextQuestion,
+          engine: aiOut.engine,
+        };
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const fallbackQuestions = [
+    `To kick off our ${job.title} interview at ${job.company}: tell me about the most technically challenging ${job.skills?.[0] || job.roleCategory} system you built. What bottlenecks did you solve?`,
+    `Good context. Diving deeper into ${job.skills?.[1] || 'architecture'}: how would you design error handling, caching, and scalability for a high-traffic ${job.company} service?`,
+    `If production latency suddenly spiked 4x right after a deployment, walk me through your exact debugging and rollback playbook.`,
+    `Final question: how do you ensure automated test coverage and clean maintainability when collaborating across a fast-moving engineering team?`,
+  ];
+
+  if (!candidateAnswer) {
+    return {
+      score: 0,
+      feedback: `Welcome! Answer concisely using real metrics and architecture trade-offs.`,
+      nextQuestion: fallbackQuestions[0],
+      engine: 'smart-interviewer',
+    };
+  }
+
+  const wordCount = candidateAnswer.trim().split(/\s+/).length;
+  const hasDetail = wordCount >= 25;
+  const hasTechSignal = /\d|latency|cache|api|database|test|scale|design/i.test(candidateAnswer);
+  const score = Math.min(10, (hasDetail ? 6 : 4) + (hasTechSignal ? 3 : 1));
+
+  return {
+    score,
+    feedback: hasDetail && hasTechSignal
+      ? 'Solid structured explanation with concrete engineering signals. Adding explicit before/after metrics makes it even stronger.'
+      : 'Good start—expand with specific architectural trade-offs, tools used, and measurable outcomes (latency, scale, reliability).',
+    nextQuestion: fallbackQuestions[Math.min(turnNumber, fallbackQuestions.length - 1)],
+    engine: 'smart-interviewer',
   };
 }

@@ -4,9 +4,12 @@ import { Job } from '../models/Job.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
 import {
   analyzeResumeForJob,
+  conductMockInterviewTurn,
   extractResumeText,
+  extractSkillsFromJobText,
   generateCoverLetterOrDm,
   generateInterviewPrep,
+  generateSkillRoadmap,
 } from '../services/atsService.js';
 
 const router = express.Router();
@@ -198,6 +201,119 @@ router.post('/interview-prep', optionalAuth, async (req, res) => {
   } catch (err) {
     console.error('Interview prep error:', err);
     return res.status(500).json({ error: 'Could not generate interview questions.' });
+  }
+});
+
+// POST /api/ats/analyze-external — Analyze any pasted external Job Description or URL
+router.post('/analyze-external', optionalAuth, async (req, res) => {
+  try {
+    const title = String(req.body?.title || 'External Role').trim();
+    const company = String(req.body?.company || 'External Company').trim();
+    const url = String(req.body?.url || '').trim();
+    let jobDescription = String(req.body?.jobDescription || '').trim();
+    const resumeText = String(req.body?.resumeText || req.user?.resumeText || '').trim();
+
+    if (!jobDescription && url) {
+      try {
+        const pageRes = await fetch(url, {
+          signal: AbortSignal.timeout(4500),
+          headers: { 'User-Agent': 'Mozilla/5.0 JobHunterBot/1.0' },
+        });
+        if (pageRes.ok) {
+          const html = await pageRes.text();
+          jobDescription = html
+            .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s{2,}/g, ' ')
+            .trim()
+            .slice(0, 5000);
+        }
+      } catch {
+        // Ignore blocked/JS-only pages; ask user to paste text if empty
+      }
+    }
+
+    if (!jobDescription || jobDescription.length < 30) {
+      return res.status(400).json({
+        error: 'Could not read text from that URL (many job boards block bots). Please paste the Job Description text directly.',
+      });
+    }
+    if (!resumeText || resumeText.length < 30) {
+      return res.status(400).json({
+        error: 'Please upload or paste your resume first to score against this external job.',
+      });
+    }
+
+    const skills = extractSkillsFromJobText(`${title} ${jobDescription}`);
+    const virtualJob = {
+      title,
+      company,
+      location: 'External Posting',
+      packageDisplay: 'See posting',
+      roleCategory: 'Software Engineering',
+      skills,
+      keywords: skills.slice(0, 6),
+      description: jobDescription,
+    };
+
+    const analysis = await analyzeResumeForJob(resumeText, virtualJob);
+    return res.json({
+      title,
+      company,
+      url,
+      extractedSkills: skills,
+      analysis,
+    });
+  } catch (err) {
+    console.error('Analyze external JD error:', err);
+    return res.status(500).json({ error: 'Failed to analyze external job description.' });
+  }
+});
+
+// POST /api/ats/roadmap — 3-week skill gap learning roadmap
+router.post('/roadmap', optionalAuth, async (req, res) => {
+  try {
+    const { jobId, missingSkills = [], roleTitle, company } = req.body;
+    let resolvedTitle = roleTitle || 'Software Engineer';
+    let resolvedCompany = company || '';
+    if (jobId) {
+      const job = await Job.findById(jobId).lean();
+      if (job) {
+        resolvedTitle = job.title;
+        resolvedCompany = job.company;
+      }
+    }
+    const result = await generateSkillRoadmap({
+      missingSkills,
+      roleTitle: resolvedTitle,
+      company: resolvedCompany,
+    });
+    return res.json(result);
+  } catch (err) {
+    console.error('Roadmap error:', err);
+    return res.status(500).json({ error: 'Could not generate skill roadmap.' });
+  }
+});
+
+// POST /api/ats/mock-interview-chat — Interactive live Q&A turn
+router.post('/mock-interview-chat', optionalAuth, async (req, res) => {
+  try {
+    const { jobId, history = [], candidateAnswer = '', resumeText: bodyResume } = req.body;
+    const job = await Job.findById(jobId).lean();
+    if (!job) return res.status(404).json({ error: 'Job role not found.' });
+
+    const resumeText = (bodyResume && String(bodyResume).trim()) || req.user?.resumeText || '';
+    const turn = await conductMockInterviewTurn({
+      job,
+      resumeText,
+      history,
+      candidateAnswer: String(candidateAnswer || '').trim(),
+    });
+    return res.json(turn);
+  } catch (err) {
+    console.error('Mock interview chat error:', err);
+    return res.status(500).json({ error: 'Mock interview turn failed.' });
   }
 });
 

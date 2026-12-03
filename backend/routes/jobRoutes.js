@@ -4,6 +4,7 @@ import { Application } from '../models/Application.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
 import { queryJobs, syncLiveExternalJobs } from '../services/jobService.js';
 import { quickMatchScore } from '../services/atsService.js';
+import { localizeJobs } from '../services/translationService.js';
 
 const router = express.Router();
 
@@ -21,6 +22,7 @@ router.get('/', optionalAuth, async (req, res) => {
       remoteOnly = false,
       sort = 'deadline',
       sync = 'false',
+      language = 'en',
     } = req.query;
 
     const { jobs, lastSyncedAt } = await queryJobs({
@@ -44,9 +46,12 @@ router.get('/', optionalAuth, async (req, res) => {
       quickMatch: userResumeText ? quickMatchScore(userResumeText, job) : null,
     }));
 
+    const localized = await localizeJobs(enriched, String(language || 'en'));
+
     return res.json({
-      jobs: enriched,
-      total: enriched.length,
+      jobs: localized,
+      total: localized.length,
+      language: String(language || 'en'),
       lastSyncedAt,
     });
   } catch (err) {
@@ -171,19 +176,25 @@ router.post('/sync', async (req, res) => {
 // GET /api/jobs/:id — Full job details
 router.get('/:id', optionalAuth, async (req, res) => {
   try {
+    const language = String(req.query.language || 'en');
     const job = await Job.findById(req.params.id).lean();
     if (!job) {
       return res.status(404).json({ error: 'Job role not found.' });
     }
     const userResumeText = req.user?.resumeText || '';
-    return res.json({
-      job: {
-        ...job,
-        id: job._id.toString(),
-        postedBy: job.postedBy ? job.postedBy.toString() : null,
-        quickMatch: userResumeText ? quickMatchScore(userResumeText, job) : null,
-      },
-    });
+    const [localized] = await localizeJobs(
+      [
+        {
+          ...job,
+          id: job._id.toString(),
+          postedBy: job.postedBy ? job.postedBy.toString() : null,
+          quickMatch: userResumeText ? quickMatchScore(userResumeText, job) : null,
+        },
+      ],
+      language,
+      { fullDetails: true }
+    );
+    return res.json({ job: localized });
   } catch {
     return res.status(400).json({ error: 'Invalid job ID.' });
   }

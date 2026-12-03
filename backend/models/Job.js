@@ -9,7 +9,7 @@ const jobSchema = new mongoose.Schema(
     },
     source: {
       type: String,
-      enum: ['curated', 'remotive', 'arbeitnow', 'himalayas', 'user'],
+      enum: ['curated', 'remotive', 'arbeitnow', 'himalayas', 'user', 'external'],
       default: 'curated',
     },
     title: {
@@ -95,6 +95,14 @@ const jobSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+    },
+    language: {
+      type: String,
+      default: 'en',
+    },
+    translations: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
     },
   },
   { timestamps: true }

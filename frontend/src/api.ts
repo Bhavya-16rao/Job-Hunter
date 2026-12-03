@@ -103,8 +103,14 @@ export const api = {
     return request<{
       jobs: import('./types').JobPosting[];
       total: number;
+      language?: string;
       lastSyncedAt: string;
     }>(`/jobs?${qs.toString()}`);
+  },
+  getJobById(id: string, language = 'en') {
+    return request<{ job: import('./types').JobPosting }>(
+      `/jobs/${id}?language=${encodeURIComponent(language)}`
+    );
   },
   syncJobs(query = '') {
     return request<{ message: string; syncedCount: number; syncedAt: string }>('/jobs/sync', {
@@ -120,9 +126,24 @@ export const api = {
   getApplications() {
     return request<{ applications: import('./types').ApplicationItem[] }>('/applications');
   },
+  getApplicationAnalytics() {
+    return request<import('./types').ApplicationAnalytics>('/applications/analytics');
+  },
+  updateWeeklyGoal(weeklyGoal: number) {
+    return request<{ weeklyGoal: number }>('/applications/goal', {
+      method: 'PUT',
+      body: JSON.stringify({ weeklyGoal }),
+    });
+  },
   upsertApplication(
     jobId: string,
-    payload: { status?: import('./types').ApplicationStatus; notes?: string; interviewDate?: string | null }
+    payload: {
+      status?: import('./types').ApplicationStatus;
+      notes?: string;
+      interviewDate?: string | null;
+      atsScoreAtApply?: number | null;
+      referralContact?: import('./types').ReferralContact;
+    }
   ) {
     return request<{ application: import('./types').ApplicationItem; savedJobIds: string[] }>(
       `/applications/${jobId}`,
@@ -182,6 +203,24 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
+  analyzeExternalJob(payload: {
+    title: string;
+    company: string;
+    url?: string;
+    jobDescription?: string;
+    resumeText?: string;
+  }) {
+    return request<{
+      title: string;
+      company: string;
+      url: string;
+      extractedSkills: string[];
+      analysis: import('./types').AtsAnalysis;
+    }>('/ats/analyze-external', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
   generateCoverLetter(payload: {
     jobId: string;
     tone?: string;
@@ -195,6 +234,31 @@ export const api = {
   },
   generateInterviewPrep(payload: { jobId: string; resumeText?: string }) {
     return request<{ questions: import('./types').InterviewQuestion[]; engine: string }>('/ats/interview-prep', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  mockInterviewChat(payload: {
+    jobId: string;
+    history: Array<{ role: 'interviewer' | 'candidate'; content: string }>;
+    candidateAnswer: string;
+    resumeText?: string;
+  }) {
+    return request<{ score: number; feedback: string; nextQuestion: string; engine: string }>(
+      '/ats/mock-interview-chat',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+  generateRoadmap(payload: {
+    jobId?: string;
+    missingSkills: string[];
+    roleTitle?: string;
+    company?: string;
+  }) {
+    return request<{ weeks: import('./types').RoadmapWeek[]; engine: string }>('/ats/roadmap', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -227,5 +291,64 @@ export const api = {
   },
   deleteResume() {
     return request<{ message: string }>('/ats/resume', { method: 'DELETE' });
+  },
+  getSalaryInsights() {
+    return request<{
+      totalSamples: number;
+      usdPerInrLPA: number;
+      byRole: import('./types').SalaryStat[];
+      byExperience: import('./types').SalaryStat[];
+    }>('/tools/salary-insights');
+  },
+  saveSearchPreset(payload: {
+    name?: string;
+    q?: string;
+    skill?: string;
+    role?: string;
+    location?: string;
+    minPackage?: number;
+    remoteOnly?: boolean;
+  }) {
+    return request<{ savedSearches: import('./types').SavedSearchPreset[]; message: string }>(
+      '/tools/saved-searches',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+  deleteSearchPreset(id: string) {
+    return request<{ savedSearches: import('./types').SavedSearchPreset[] }>(
+      `/tools/saved-searches/${id}`,
+      { method: 'DELETE' }
+    );
+  },
+  sendSearchDigest(searchId?: string) {
+    return request<{ sent: boolean; message: string }>('/tools/saved-searches/send-digest', {
+      method: 'POST',
+      body: JSON.stringify({ searchId }),
+    });
+  },
+  toggleWatchlistCompany(company: string) {
+    return request<{ following: boolean; followedCompanies: string[] }>('/tools/watchlist/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ company }),
+    });
+  },
+  quickSaveExternalJob(payload: {
+    title: string;
+    company: string;
+    url?: string;
+    description?: string;
+    location?: string;
+    packageDisplay?: string;
+  }) {
+    return request<{ message: string; jobId: string; savedJobIds: string[] }>(
+      '/tools/quick-save-external',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
   },
 };

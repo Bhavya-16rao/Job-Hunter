@@ -36,6 +36,16 @@ const applicationSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    atsScoreAtApply: {
+      type: Number,
+      default: null,
+    },
+    referralContact: {
+      name: { type: String, default: '' },
+      role: { type: String, default: '' },
+      contact: { type: String, default: '' },
+      followUpDate: { type: Date, default: null },
+    },
   },
   { timestamps: true }
 );

@@ -1,27 +1,53 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
+  BookmarkPlus,
   Briefcase,
   CalendarClock,
   CheckCircle2,
   Compass,
   FileUp,
-  IndianRupee,
+  Globe,
   Kanban,
   LogOut,
   MapPin,
+  Moon,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Star,
+  Sun,
   UserCheck,
+  Wand2,
 } from 'lucide-react';
 import { api, setStoredToken } from './api';
-import type { ApplicationItem, ApplicationStatus, JobPosting, ResumeVersion, UserProfile } from './types';
+import type {
+  ApplicationAnalytics,
+  ApplicationItem,
+  ApplicationStatus,
+  JobPosting,
+  ReferralContact,
+  ResumeVersion,
+  SavedSearchPreset,
+  UserProfile,
+} from './types';
 import { AuthPage } from './components/AuthPage';
 import { JobDetailDialog } from './components/JobDetailDialog';
 import { ResumeDialog } from './components/ResumeDialog';
 import { ApplicationTrackerView } from './components/ApplicationTrackerView';
+import { CareerStudioView } from './components/CareerStudioView';
+
+const JOB_LANGUAGES = [
+  { code: 'en', label: 'English' },
+  { code: 'hi', label: 'Hindi (हिन्दी)' },
+  { code: 'de', label: 'German (Deutsch)' },
+  { code: 'fr', label: 'French (Français)' },
+  { code: 'es', label: 'Spanish (Español)' },
+  { code: 'pt', label: 'Portuguese' },
+  { code: 'ja', label: 'Japanese (日本語)' },
+  { code: 'original', label: 'Original (Mixed)' },
+];
 
 const QUICK_SKILLS = [
   'React',
@@ -90,9 +116,15 @@ function clientQuickMatch(resumeText: string, job: JobPosting) {
 }
 
 export function App() {
+  const [theme, setTheme] = useState<'light' | 'dark'>(
+    () => (localStorage.getItem('jh_theme') as 'light' | 'dark') || 'light'
+  );
+  const [language, setLanguage] = useState<string>(
+    () => localStorage.getItem('jh_language') || 'en'
+  );
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(localStorage.getItem('jh_token')));
-  const [activeView, setActiveView] = useState<'explore' | 'tracker'>('explore');
+  const [activeView, setActiveView] = useState<'explore' | 'tracker' | 'studio'>('explore');
 
   const [resumeDialogOpen, setResumeDialogOpen] = useState(false);
   const [selectedJob, setSelectedJob] = useState<JobPosting | null>(null);
@@ -108,8 +140,11 @@ export function App() {
   const [resumeVault, setResumeVault] = useState<ResumeVersion[]>([]);
   const [activeResumeId, setActiveResumeId] = useState<string | null>(null);
 
-  // Tracker state
+  // Tracker & Analytics state
   const [applications, setApplications] = useState<ApplicationItem[]>([]);
+  const [analytics, setAnalytics] = useState<ApplicationAnalytics | null>(null);
+  const [savedSearches, setSavedSearches] = useState<SavedSearchPreset[]>([]);
+  const [followedCompanies, setFollowedCompanies] = useState<string[]>([]);
 
   // Filters
   const [query, setQuery] = useState('');
@@ -122,6 +157,8 @@ export function App() {
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [sortBy, setSortBy] = useState('deadline');
   const [savedOnly, setSavedOnly] = useState(false);
+  const [topMatchesOnly, setTopMatchesOnly] = useState(false);
+  const [watchlistOnly, setWatchlistOnly] = useState(false);
 
   // Jobs data
   const [jobs, setJobs] = useState<JobPosting[]>([]);
@@ -130,16 +167,22 @@ export function App() {
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [toast, setToast] = useState<string>('');
 
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('jh_theme', theme);
+  }, [theme]);
+
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3600);
+    setTimeout(() => setToast(''), 3800);
   };
 
   const loadUserExtras = useCallback(async () => {
     try {
-      const [resumeRes, appsRes] = await Promise.all([
+      const [resumeRes, appsRes, analyticsRes] = await Promise.all([
         api.getResume().catch(() => null),
         api.getApplications().catch(() => null),
+        api.getApplicationAnalytics().catch(() => null),
       ]);
       if (resumeRes) {
         if (resumeRes.resumeText) {
@@ -153,6 +196,9 @@ export function App() {
       }
       if (appsRes) {
         setApplications(appsRes.applications || []);
+      }
+      if (analyticsRes) {
+        setAnalytics(analyticsRes);
       }
     } catch {
       // ignore
@@ -171,6 +217,8 @@ export function App() {
         setUser(res.user);
         setResumeVault(res.user.resumes || []);
         setActiveResumeId(res.user.activeResumeId || null);
+        setSavedSearches(res.user.savedSearches || []);
+        setFollowedCompanies(res.user.followedCompanies || []);
         loadUserExtras();
       })
       .catch(() => {
@@ -198,6 +246,7 @@ export function App() {
           remoteOnly,
           sort: sortBy,
           sync: forceSync,
+          language,
         });
         setJobs(res.jobs);
         setLastSyncedAt(res.lastSyncedAt);
@@ -211,7 +260,7 @@ export function App() {
         setSyncingLive(false);
       }
     },
-    [query, skillFilter, roleFilter, locationFilter, jobTypeFilter, experienceFilter, minPackage, remoteOnly, sortBy]
+    [query, skillFilter, roleFilter, locationFilter, jobTypeFilter, experienceFilter, minPackage, remoteOnly, sortBy, language]
   );
 
   useEffect(() => {
@@ -257,27 +306,46 @@ export function App() {
     try {
       const res = await api.toggleSaveJob(jobId);
       setUser((prev) => (prev ? { ...prev, savedJobIds: res.savedJobIds } : prev));
-      const appsRes = await api.getApplications().catch(() => null);
-      if (appsRes) setApplications(appsRes.applications);
+      loadUserExtras();
       showToast(res.saved ? 'Saved to Application Tracker.' : 'Removed from saved jobs.');
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to save job.');
     }
   };
 
-  const handleStatusChange = async (jobId: string, status: ApplicationStatus, notes?: string) => {
+  const handleUpdateApplication = async (
+    jobId: string,
+    payload: {
+      status?: ApplicationStatus;
+      notes?: string;
+      interviewDate?: string | null;
+      atsScoreAtApply?: number | null;
+      referralContact?: ReferralContact;
+    }
+  ) => {
     if (!user) return;
     try {
-      const res = await api.upsertApplication(jobId, { status, notes });
+      const res = await api.upsertApplication(jobId, payload);
       setUser((prev) => (prev ? { ...prev, savedJobIds: res.savedJobIds } : prev));
       setApplications((prev) => {
         const exists = prev.some((a) => a.jobId === jobId);
         if (exists) return prev.map((a) => (a.jobId === jobId ? res.application : a));
         return [res.application, ...prev];
       });
-      showToast(`Application moved to "${status}".`);
+      api.getApplicationAnalytics().then(setAnalytics).catch(() => {});
+      if (payload.status) showToast(`Application moved to "${payload.status}".`);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Could not update tracker.');
+    }
+  };
+
+  const handleUpdateGoal = async (goal: number) => {
+    try {
+      const res = await api.updateWeeklyGoal(goal);
+      setAnalytics((prev) => (prev ? { ...prev, weeklyGoal: res.weeklyGoal } : prev));
+      showToast(`Weekly goal updated to ${res.weeklyGoal} applications.`);
+    } catch {
+      // ignore
     }
   };
 
@@ -286,6 +354,7 @@ export function App() {
       const res = await api.deleteApplication(jobId);
       setApplications((prev) => prev.filter((a) => a.jobId !== jobId));
       setUser((prev) => (prev ? { ...prev, savedJobIds: res.savedJobIds } : prev));
+      api.getApplicationAnalytics().then(setAnalytics).catch(() => {});
       showToast('Removed from tracker.');
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to remove application.');
@@ -301,11 +370,57 @@ export function App() {
     }
   };
 
+  const handleSaveCurrentSearch = async () => {
+    try {
+      const res = await api.saveSearchPreset({
+        q: query,
+        skill: skillFilter,
+        role: roleFilter,
+        location: locationFilter,
+        minPackage,
+        remoteOnly,
+      });
+      setSavedSearches(res.savedSearches);
+      showToast(res.message);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Could not save search.');
+    }
+  };
+
+  const handleDeleteSavedSearch = async (id: string) => {
+    try {
+      const res = await api.deleteSearchPreset(id);
+      setSavedSearches(res.savedSearches);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSendDigest = async (id?: string) => {
+    try {
+      const res = await api.sendSearchDigest(id);
+      showToast(res.message);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Could not send digest.');
+    }
+  };
+
+  const handleToggleFollowCompany = async (company: string) => {
+    try {
+      const res = await api.toggleWatchlistCompany(company);
+      setFollowedCompanies(res.followedCompanies);
+      showToast(res.following ? `Following ${company}` : `Unfollowed ${company}`);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Could not update watchlist.');
+    }
+  };
+
   const handleLogout = async () => {
     await api.logout().catch(() => {});
     setStoredToken(null);
     setUser(null);
     setApplications([]);
+    setAnalytics(null);
     setResumeVault([]);
     setActiveResumeId(null);
     setSavedOnly(false);
@@ -326,9 +441,27 @@ export function App() {
   };
 
   const displayedJobs = useMemo(() => {
-    if (!savedOnly || !user) return jobs;
-    return jobs.filter((j) => user.savedJobIds.includes(j.id));
-  }, [jobs, savedOnly, user]);
+    let list = [...jobs];
+    if (savedOnly && user) {
+      list = list.filter((j) => user.savedJobIds.includes(j.id));
+    }
+    if (watchlistOnly) {
+      list = list.filter((j) =>
+        followedCompanies.some((c) => c.toLowerCase() === j.company.toLowerCase())
+      );
+    }
+    if (topMatchesOnly && resumeText) {
+      list = list
+        .map((j) => ({
+          job: j,
+          score: (j.quickMatch || clientQuickMatch(resumeText, j))?.atsScore || 0,
+        }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 10)
+        .map((x) => x.job);
+    }
+    return list;
+  }, [jobs, savedOnly, watchlistOnly, topMatchesOnly, user, followedCompanies, resumeText]);
 
   const closingSoonCount = useMemo(
     () =>
@@ -380,6 +513,8 @@ export function App() {
           setUser(u);
           setResumeVault(u.resumes || []);
           setActiveResumeId(u.activeResumeId || null);
+          setSavedSearches(u.savedSearches || []);
+          setFollowedCompanies(u.followedCompanies || []);
           if (msg) showToast(msg);
           loadUserExtras();
         }}
@@ -390,7 +525,7 @@ export function App() {
   return (
     <div>
       {/* Clean Sticky Navigation */}
-      <header className="topbar">
+      <header className="topbar no-print">
         <div className="topbar-inner">
           <div className="topbar-left">
             <a
@@ -424,10 +559,71 @@ export function App() {
                 <Kanban size={14} />
                 Tracker ({applications.length})
               </button>
+              <button
+                type="button"
+                className={`nav-pill-btn ${activeView === 'studio' ? 'active' : ''}`}
+                onClick={() => setActiveView('studio')}
+              >
+                <Wand2 size={14} />
+                Career Studio
+              </button>
             </nav>
           </div>
 
           <div className="topbar-actions">
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0 0.55rem',
+                minHeight: '36px',
+                borderRadius: '9px',
+                border: '1px solid var(--border-strong)',
+                background: 'var(--bg-surface)',
+              }}
+              title="Translate all job cards to your preferred language"
+            >
+              <Globe size={14} color="var(--text-secondary)" />
+              <select
+                aria-label="Job cards language"
+                value={language}
+                onChange={(e) => {
+                  const nextLang = e.target.value;
+                  setLanguage(nextLang);
+                  localStorage.setItem('jh_language', nextLang);
+                  const chosen = JOB_LANGUAGES.find((l) => l.code === nextLang)?.label || nextLang;
+                  showToast(`Showing all job cards in ${chosen}`);
+                }}
+                style={{
+                  border: 0,
+                  background: 'transparent',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                  outline: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                {JOB_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code} style={{ background: 'var(--bg-surface)', color: 'var(--text-primary)' }}>
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ minWidth: '36px', minHeight: '36px' }}
+              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+              title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+            >
+              {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+            </button>
+
             <button
               type="button"
               className="btn btn-secondary"
@@ -471,10 +667,33 @@ export function App() {
         {activeView === 'tracker' ? (
           <ApplicationTrackerView
             applications={applications}
-            onUpdateStatus={handleStatusChange}
+            analytics={analytics}
+            onUpdateApplication={handleUpdateApplication}
+            onUpdateGoal={handleUpdateGoal}
             onDelete={handleDeleteApplication}
             onOpenJob={(job) => setSelectedJob(job)}
             onSendReminders={handleSendReminders}
+          />
+        ) : activeView === 'studio' ? (
+          <CareerStudioView
+            resumeText={resumeText}
+            savedSearches={savedSearches}
+            followedCompanies={followedCompanies}
+            onApplySavedSearch={(preset) => {
+              setQuery(preset.q);
+              setSkillFilter(preset.skill);
+              setRoleFilter(preset.role);
+              setLocationFilter(preset.location);
+              setMinPackage(preset.minPackage);
+              setRemoteOnly(preset.remoteOnly);
+              setActiveView('explore');
+              showToast(`Applied saved search "${preset.name}".`);
+            }}
+            onDeleteSavedSearch={handleDeleteSavedSearch}
+            onSendDigest={handleSendDigest}
+            onToggleCompany={handleToggleFollowCompany}
+            onExternalJobSaved={loadUserExtras}
+            onToast={showToast}
           />
         ) : (
           <>
@@ -691,6 +910,15 @@ export function App() {
                         />
                         Remote only
                       </label>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ minHeight: '34px', padding: '0.25rem 0.65rem', fontSize: '0.78rem' }}
+                        onClick={handleSaveCurrentSearch}
+                      >
+                        <BookmarkPlus size={14} /> Save Search Alert
+                      </button>
                     </div>
                   </div>
                 )}
@@ -701,7 +929,13 @@ export function App() {
             <div className="jobs-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>
-                  {savedOnly ? 'Saved Shortlist' : 'Showing'} {displayedJobs.length} roles
+                  {topMatchesOnly
+                    ? 'Top 10 Resume Matches'
+                    : watchlistOnly
+                      ? 'Followed Companies'
+                      : savedOnly
+                        ? 'Saved Shortlist'
+                        : `Showing ${displayedJobs.length} roles`}
                 </span>
                 {lastSyncedAt && (
                   <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
@@ -710,7 +944,29 @@ export function App() {
                 )}
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                {resumeText && (
+                  <button
+                    type="button"
+                    className={`btn ${topMatchesOnly ? 'btn-accent' : 'btn-secondary'}`}
+                    style={{ minHeight: '34px', padding: '0.3rem 0.7rem', fontSize: '0.8rem' }}
+                    onClick={() => setTopMatchesOnly((v) => !v)}
+                  >
+                    <Sparkles size={13} />
+                    Top Matches
+                  </button>
+                )}
+                {followedCompanies.length > 0 && (
+                  <button
+                    type="button"
+                    className={`btn ${watchlistOnly ? 'btn-accent' : 'btn-secondary'}`}
+                    style={{ minHeight: '34px', padding: '0.3rem 0.7rem', fontSize: '0.8rem' }}
+                    onClick={() => setWatchlistOnly((v) => !v)}
+                  >
+                    <Star size={13} />
+                    Watchlist ({followedCompanies.length})
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`btn ${savedOnly ? 'btn-primary' : 'btn-secondary'}`}
@@ -720,7 +976,7 @@ export function App() {
                   <Bookmark size={13} />
                   Saved ({user.savedJobIds.length})
                 </button>
-                {(query || skillFilter || roleFilter !== 'All' || locationFilter !== 'All' || remoteOnly || minPackage > 0 || savedOnly) && (
+                {(query || skillFilter || roleFilter !== 'All' || locationFilter !== 'All' || remoteOnly || minPackage > 0 || savedOnly || topMatchesOnly || watchlistOnly) && (
                   <button
                     type="button"
                     className="btn btn-ghost"
@@ -735,6 +991,8 @@ export function App() {
                       setMinPackage(0);
                       setRemoteOnly(false);
                       setSavedOnly(false);
+                      setTopMatchesOnly(false);
+                      setWatchlistOnly(false);
                     }}
                   >
                     Clear filters
@@ -778,6 +1036,9 @@ export function App() {
                 {displayedJobs.map((job) => {
                   const deadline = getDeadlineBadge(job.deadline);
                   const isSaved = Boolean(user.savedJobIds.includes(job.id));
+                  const isFollowing = followedCompanies.some(
+                    (c) => c.toLowerCase() === job.company.toLowerCase()
+                  );
                   const matchInfo = job.quickMatch || clientQuickMatch(resumeText, job);
 
                   return (
@@ -809,7 +1070,6 @@ export function App() {
 
                       <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
                         <span className="badge badge-package">
-                          <IndianRupee size={12} />
                           {job.packageDisplay}
                         </span>
                         <span className={`badge badge-deadline ${deadline.cls}`}>
@@ -847,10 +1107,29 @@ export function App() {
                           type="button"
                           className="btn btn-primary"
                           style={{ flex: 1, minHeight: '38px' }}
-                          onClick={() => setSelectedJob(job)}
+                          onClick={() => {
+                            setSelectedJob(job);
+                            if (language !== 'original') {
+                              api
+                                .getJobById(job.id, language)
+                                .then((r) => setSelectedJob(r.job))
+                                .catch(() => {});
+                            }
+                          }}
                         >
                           <Sparkles size={14} />
                           Open Role &amp; ATS Score
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ minWidth: '38px', minHeight: '38px' }}
+                          aria-label={isFollowing ? `Unfollow ${job.company}` : `Follow ${job.company}`}
+                          aria-pressed={isFollowing}
+                          title={isFollowing ? `Following ${job.company}` : `Follow ${job.company}`}
+                          onClick={() => handleToggleFollowCompany(job.company)}
+                        >
+                          <Star size={15} fill={isFollowing ? '#d97706' : 'none'} color={isFollowing ? '#d97706' : 'currentColor'} />
                         </button>
                         <button
                           type="button"
@@ -873,7 +1152,7 @@ export function App() {
       </main>
 
       {toast && (
-        <div role="status" aria-live="polite" className="toast-floating">
+        <div role="status" aria-live="polite" className="toast-floating no-print">
           <Sparkles size={15} color="#a5b4fc" style={{ flexShrink: 0 }} />
           <span>{toast}</span>
         </div>
@@ -897,12 +1176,19 @@ export function App() {
         savedResumeText={resumeText}
         savedResumeName={resumeFileName}
         isSaved={Boolean(selectedJob && user.savedJobIds.includes(selectedJob.id))}
+        isFollowingCompany={Boolean(
+          selectedJob &&
+            followedCompanies.some((c) => c.toLowerCase() === selectedJob.company.toLowerCase())
+        )}
         isAuthenticated={Boolean(user)}
         currentAppStatus={selectedJobStatus}
         resumes={resumeVault}
         onClose={() => setSelectedJob(null)}
         onToggleSave={handleToggleSave}
-        onStatusChange={handleStatusChange}
+        onToggleFollowCompany={handleToggleFollowCompany}
+        onStatusChange={(jobId, status, atsScore) =>
+          handleUpdateApplication(jobId, { status, atsScoreAtApply: atsScore })
+        }
         onResumeUpdated={handleResumeSaved}
       />
     </div>

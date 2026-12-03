@@ -7,6 +7,19 @@ export interface ResumeVersion {
   createdAt: string;
 }
 
+export interface SavedSearchPreset {
+  id: string;
+  name: string;
+  q: string;
+  skill: string;
+  role: string;
+  location: string;
+  minPackage: number;
+  remoteOnly: boolean;
+  emailAlert: boolean;
+  createdAt: string;
+}
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -21,6 +34,9 @@ export interface UserProfile {
   activeResumeId?: string | null;
   resumes?: ResumeVersion[];
   savedJobIds: string[];
+  followedCompanies?: string[];
+  weeklyGoal?: number;
+  savedSearches?: SavedSearchPreset[];
 }
 
 export interface QuickMatch {
@@ -33,7 +49,7 @@ export interface JobPosting {
   id: string;
   _id?: string;
   externalId?: string;
-  source: 'curated' | 'remotive' | 'arbeitnow' | 'himalayas' | 'user';
+  source: 'curated' | 'remotive' | 'arbeitnow' | 'himalayas' | 'user' | 'external';
   title: string;
   company: string;
   companyLogo?: string;
@@ -57,6 +73,13 @@ export interface JobPosting {
   quickMatch?: QuickMatch | null;
 }
 
+export interface SectionAuditItem {
+  section: string;
+  score: number;
+  status: string;
+  note: string;
+}
+
 export interface AtsAnalysis {
   atsScore: number;
   verdict: string;
@@ -74,6 +97,7 @@ export interface AtsAnalysis {
     hasActionVerbs: boolean;
     goodLength: boolean;
   };
+  sectionAudit?: SectionAuditItem[];
   tailoredBullets: string[];
   improvements: string[];
   engine: string;
@@ -90,6 +114,13 @@ export interface AtsAnalyzeResponse {
 
 export type ApplicationStatus = 'Saved' | 'Applied' | 'Interview' | 'Offer' | 'Rejected';
 
+export interface ReferralContact {
+  name: string;
+  role: string;
+  contact: string;
+  followUpDate: string | null;
+}
+
 export interface ApplicationItem {
   id: string;
   jobId: string;
@@ -98,8 +129,21 @@ export interface ApplicationItem {
   appliedAt: string | null;
   interviewDate: string | null;
   reminderSent: boolean;
+  atsScoreAtApply?: number | null;
+  referralContact?: ReferralContact;
   updatedAt: string;
   job: JobPosting;
+}
+
+export interface ApplicationAnalytics {
+  totalTracked: number;
+  totalApplied: number;
+  byStatus: Record<ApplicationStatus, number>;
+  responseRate: number;
+  interviewRate: number;
+  avgAtsScore: number | null;
+  appliedThisWeek: number;
+  weeklyGoal: number;
 }
 
 export interface InterviewQuestion {
@@ -107,4 +151,19 @@ export interface InterviewQuestion {
   focusTopic: string;
   question: string;
   tip: string;
+}
+
+export interface RoadmapWeek {
+  week: string;
+  focus: string;
+  topics: string[];
+  miniProject: string;
+}
+
+export interface SalaryStat {
+  label: string;
+  count: number;
+  avgLPA: number;
+  medianLPA: number;
+  maxLPA: number;
 }

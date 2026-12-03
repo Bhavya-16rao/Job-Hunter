@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Job Hunter Clipper</title>
+    <style>
+      body {
+        width: 320px;
+        margin: 0;
+        padding: 14px;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+      }
+      h1 { font-size: 15px; margin: 0 0 10px; }
+      label { display: block; font-size: 11px; font-weight: 600; color: #475569; margin: 8px 0 3px; }
+      input, textarea {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 7px 9px;
+        border: 1px solid #cbd5e1;
+        border-radius: 7px;
+        font-size: 12px;
+      }
+      button {
+        margin-top: 12px;
+        width: 100%;
+        padding: 9px;
+        border: 0;
+        border-radius: 8px;
+        background: #111827;
+        color: #fff;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #status { font-size: 12px; margin-top: 8px; color: #047857; }
+    </style>
+  </head>
+  <body>
+    <h1>Save Job to Job Hunter</h1>
+    <label for="apiUrl">Backend API URL</label>
+    <input id="apiUrl" type="url" value="https://job-hunter-api-vaf7.onrender.com/api" />
+    <label for="token">Your Job Hunter Token (from localStorage `jh_token`)</label>
+    <input id="token" type="password" placeholder="Paste JWT token" />
+    <label for="title">Job Title</label>
+    <input id="title" type="text" placeholder="Full Stack Engineer" />
+    <label for="company">Company</label>
+    <input id="company" type="text" placeholder="Company name" />
+    <label for="url">Job URL</label>
+    <input id="url" type="url" />
+    <button id="saveBtn" type="button">Save to Tracker</button>
+    <div id="status"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>

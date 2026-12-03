@@ -7,6 +7,25 @@ import { sendDeadlineReminderEmail } from '../services/emailService.js';
 
 const router = express.Router();
 
+function formatApp(a) {
+  return {
+    id: a._id.toString(),
+    jobId: a.jobId._id.toString(),
+    status: a.status,
+    notes: a.notes || '',
+    appliedAt: a.appliedAt,
+    interviewDate: a.interviewDate,
+    reminderSent: Boolean(a.reminderSent),
+    atsScoreAtApply: a.atsScoreAtApply ?? null,
+    referralContact: a.referralContact || { name: '', role: '', contact: '', followUpDate: null },
+    updatedAt: a.updatedAt,
+    job: {
+      ...a.jobId,
+      id: a.jobId._id.toString(),
+    },
+  };
+}
+
 // GET /api/applications — List tracked applications for current user
 router.get('/', requireAuth, async (req, res) => {
   try {
@@ -15,23 +34,7 @@ router.get('/', requireAuth, async (req, res) => {
       .sort({ updatedAt: -1 })
       .lean();
 
-    const formatted = apps
-      .filter((a) => a.jobId)
-      .map((a) => ({
-        id: a._id.toString(),
-        jobId: a.jobId._id.toString(),
-        status: a.status,
-        notes: a.notes || '',
-        appliedAt: a.appliedAt,
-        interviewDate: a.interviewDate,
-        reminderSent: Boolean(a.reminderSent),
-        updatedAt: a.updatedAt,
-        job: {
-          ...a.jobId,
-          id: a.jobId._id.toString(),
-        },
-      }));
-
+    const formatted = apps.filter((a) => a.jobId).map(formatApp);
     return res.json({ applications: formatted });
   } catch (err) {
     console.error('GET /api/applications error:', err);
@@ -39,11 +42,60 @@ router.get('/', requireAuth, async (req, res) => {
   }
 });
 
-// PUT /api/applications/:jobId — Upsert status/notes/interviewDate
+// GET /api/applications/analytics — Pipeline conversion metrics & weekly goal
+router.get('/analytics', requireAuth, async (req, res) => {
+  try {
+    const apps = await Application.find({ userId: req.user._id }).lean();
+    const byStatus = { Saved: 0, Applied: 0, Interview: 0, Offer: 0, Rejected: 0 };
+    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    let appliedThisWeek = 0;
+    let atsSum = 0;
+    let atsCount = 0;
+
+    for (const app of apps) {
+      if (byStatus[app.status] !== undefined) byStatus[app.status] += 1;
+      if (app.appliedAt && new Date(app.appliedAt).getTime() >= weekAgo) {
+        appliedThisWeek += 1;
+      }
+      if (typeof app.atsScoreAtApply === 'number') {
+        atsSum += app.atsScoreAtApply;
+        atsCount += 1;
+      }
+    }
+
+    const totalApplied = byStatus.Applied + byStatus.Interview + byStatus.Offer + byStatus.Rejected;
+    const responses = byStatus.Interview + byStatus.Offer + byStatus.Rejected;
+    const responseRate = totalApplied > 0 ? Math.round((responses / totalApplied) * 100) : 0;
+    const interviewRate = totalApplied > 0 ? Math.round(((byStatus.Interview + byStatus.Offer) / totalApplied) * 100) : 0;
+
+    return res.json({
+      totalTracked: apps.length,
+      totalApplied,
+      byStatus,
+      responseRate,
+      interviewRate,
+      avgAtsScore: atsCount > 0 ? Math.round(atsSum / atsCount) : null,
+      appliedThisWeek,
+      weeklyGoal: req.user.weeklyGoal || 5,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to compute analytics.' });
+  }
+});
+
+// PUT /api/applications/goal — Update weekly application target
+router.put('/goal', requireAuth, async (req, res) => {
+  const goal = Math.max(1, Math.min(50, Number(req.body?.weeklyGoal) || 5));
+  req.user.weeklyGoal = goal;
+  await req.user.save();
+  return res.json({ weeklyGoal: goal });
+});
+
+// PUT /api/applications/:jobId — Upsert status/notes/interviewDate/referralContact
 router.put('/:jobId', requireAuth, async (req, res) => {
   try {
     const { jobId } = req.params;
-    const { status, notes, interviewDate } = req.body;
+    const { status, notes, interviewDate, atsScoreAtApply, referralContact } = req.body;
 
     const jobExists = await Job.exists({ _id: jobId });
     if (!jobExists) {
@@ -64,6 +116,17 @@ router.put('/:jobId', requireAuth, async (req, res) => {
     if (interviewDate !== undefined) {
       update.interviewDate = interviewDate ? new Date(interviewDate) : null;
     }
+    if (typeof atsScoreAtApply === 'number') {
+      update.atsScoreAtApply = atsScoreAtApply;
+    }
+    if (referralContact && typeof referralContact === 'object') {
+      update.referralContact = {
+        name: String(referralContact.name || '').slice(0, 100),
+        role: String(referralContact.role || '').slice(0, 100),
+        contact: String(referralContact.contact || '').slice(0, 160),
+        followUpDate: referralContact.followUpDate ? new Date(referralContact.followUpDate) : null,
+      };
+    }
 
     const app = await Application.findOneAndUpdate(
       { userId: req.user._id, jobId },
@@ -79,17 +142,7 @@ router.put('/:jobId', requireAuth, async (req, res) => {
     }
 
     return res.json({
-      application: {
-        id: app._id.toString(),
-        jobId: app.jobId._id.toString(),
-        status: app.status,
-        notes: app.notes || '',
-        appliedAt: app.appliedAt,
-        interviewDate: app.interviewDate,
-        reminderSent: Boolean(app.reminderSent),
-        updatedAt: app.updatedAt,
-        job: { ...app.jobId, id: app.jobId._id.toString() },
-      },
+      application: formatApp(app),
       savedJobIds: req.user.savedJobIds,
     });
   } catch (err) {
@@ -106,7 +159,7 @@ router.delete('/:jobId', requireAuth, async (req, res) => {
     req.user.savedJobIds = req.user.savedJobIds.filter((id) => id !== jobId);
     await req.user.save();
     return res.json({ message: 'Removed from tracker.', savedJobIds: req.user.savedJobIds });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to remove application.' });
   }
 });

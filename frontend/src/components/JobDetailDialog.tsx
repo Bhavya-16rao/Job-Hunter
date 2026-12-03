@@ -4,28 +4,34 @@ import {
   Bookmark,
   Building2,
   CalendarClock,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Copy,
   Download,
   ExternalLink,
   FileText,
+  GraduationCap,
   HelpCircle,
-  IndianRupee,
   Mail,
   MapPin,
+  MessageSquare,
+  Send,
   Sliders,
   Sparkles,
+  Star,
   Upload,
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { downloadIcsEvent } from '../utils/ics';
 import type {
   ApplicationStatus,
   AtsAnalyzeResponse,
   InterviewQuestion,
   JobPosting,
   ResumeVersion,
+  RoadmapWeek,
 } from '../types';
 
 interface JobDetailDialogProps {
@@ -33,12 +39,14 @@ interface JobDetailDialogProps {
   savedResumeText: string;
   savedResumeName: string;
   isSaved: boolean;
+  isFollowingCompany: boolean;
   isAuthenticated: boolean;
   currentAppStatus: ApplicationStatus | null;
   resumes: ResumeVersion[];
   onClose: () => void;
   onToggleSave: (jobId: string) => void;
-  onStatusChange: (jobId: string, status: ApplicationStatus) => void;
+  onToggleFollowCompany: (company: string) => void;
+  onStatusChange: (jobId: string, status: ApplicationStatus, atsScore?: number | null) => void;
   onResumeUpdated: (
     text: string,
     fileName: string,
@@ -65,18 +73,20 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
   savedResumeText,
   savedResumeName,
   isSaved,
+  isFollowingCompany,
   isAuthenticated,
   currentAppStatus,
   resumes,
   onClose,
   onToggleSave,
+  onToggleFollowCompany,
   onStatusChange,
   onResumeUpdated,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const pressedOutsideRef = useRef(false);
 
-  const [activeTab, setActiveTab] = useState<'ats' | 'cover' | 'interview'>('ats');
+  const [activeTab, setActiveTab] = useState<'ats' | 'cover' | 'interview' | 'roadmap'>('ats');
 
   // ATS state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -87,8 +97,6 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
   const [error, setError] = useState('');
   const [result, setResult] = useState<AtsAnalyzeResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState('');
-
-  // What-If ATS Simulator state
   const [simulatedKeywords, setSimulatedKeywords] = useState<string[]>([]);
 
   // Cover letter / Cold DM state
@@ -98,19 +106,26 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
   const [coverEngine, setCoverEngine] = useState('');
   const [generatingCover, setGeneratingCover] = useState(false);
 
-  // Interview Prep state
+  // Interview Prep + Live Mock Chat state
+  const [interviewMode, setInterviewMode] = useState<'questions' | 'chat'>('questions');
   const [questions, setQuestions] = useState<InterviewQuestion[]>([]);
   const [prepEngine, setPrepEngine] = useState('');
   const [generatingPrep, setGeneratingPrep] = useState(false);
 
+  const [chatHistory, setChatHistory] = useState<Array<{ role: 'interviewer' | 'candidate'; content: string; score?: number; feedback?: string }>>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+
+  // Roadmap state
+  const [roadmapWeeks, setRoadmapWeeks] = useState<RoadmapWeek[]>([]);
+  const [roadmapEngine, setRoadmapEngine] = useState('');
+  const [generatingRoadmap, setGeneratingRoadmap] = useState(false);
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (job && !dialog.open) {
-      dialog.showModal();
-    } else if (!job && dialog.open) {
-      dialog.close();
-    }
+    if (job && !dialog.open) dialog.showModal();
+    else if (!job && dialog.open) dialog.close();
   }, [job]);
 
   useEffect(() => {
@@ -122,6 +137,8 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
     setSimulatedKeywords([]);
     setCoverContent('');
     setQuestions([]);
+    setChatHistory([]);
+    setRoadmapWeeks([]);
     if (job && savedResumeText.trim().length > 30) {
       runAnalysis({ useSaved: true });
     }
@@ -237,6 +254,79 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
     }
   };
 
+  const handleStartMockChat = async () => {
+    if (!job) return;
+    setChatLoading(true);
+    setError('');
+    try {
+      const res = await api.mockInterviewChat({
+        jobId: job.id,
+        history: [],
+        candidateAnswer: '',
+        resumeText: savedResumeText || pasteText,
+      });
+      setChatHistory([{ role: 'interviewer', content: res.nextQuestion, feedback: res.feedback }]);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not start mock interview.');
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const handleSendChatAnswer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!job || !chatInput.trim()) return;
+    const answer = chatInput.trim();
+    const updatedHistory = [...chatHistory, { role: 'candidate' as const, content: answer }];
+    setChatHistory(updatedHistory);
+    setChatInput('');
+    setChatLoading(true);
+    try {
+      const res = await api.mockInterviewChat({
+        jobId: job.id,
+        history: updatedHistory.map((m) => ({ role: m.role, content: m.content })),
+        candidateAnswer: answer,
+        resumeText: savedResumeText || pasteText,
+      });
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          role: 'interviewer',
+          content: res.nextQuestion,
+          score: res.score,
+          feedback: res.feedback,
+        },
+      ]);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not evaluate answer.');
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const handleGenerateRoadmap = async () => {
+    if (!job) return;
+    setGeneratingRoadmap(true);
+    setError('');
+    try {
+      const missing = result?.analysis.missingKeywords.length
+        ? result.analysis.missingKeywords
+        : job.skills.slice(0, 4);
+      const res = await api.generateRoadmap({
+        jobId: job.id,
+        missingSkills: missing,
+        roleTitle: job.title,
+        company: job.company,
+      });
+      setRoadmapWeeks(res.weeks);
+      setRoadmapEngine(res.engine);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not generate roadmap.');
+    } finally {
+      setGeneratingRoadmap(false);
+    }
+  };
+
   const copyText = async (value: string, key: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -269,7 +359,7 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
       `JOB HUNTER — TAILORED RESUME BRIEF`,
       `Role: ${job.title} at ${job.company}`,
       `Package: ${job.packageDisplay} | Location: ${job.location}`,
-      `Current ATS Score: ${result.analysis.atsScore}/100 (Simulated with selected keywords: ${simulatedScore}/100)`,
+      `ATS Score: ${result.analysis.atsScore}/100 (Simulated: ${simulatedScore}/100)`,
       ``,
       `MATCHED KEYWORDS:`,
       result.analysis.matchedKeywords.join(', ') || 'None',
@@ -327,12 +417,11 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
     >
       <div className="dialog-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap', marginBottom: '0.35rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.35rem' }}>
             <span className="badge badge-source" style={{ textTransform: 'capitalize' }}>
               {job.source} live
             </span>
             <span className="badge badge-package">
-              <IndianRupee size={13} />
               {job.packageDisplay}
             </span>
             <span className={`badge badge-deadline ${deadlineInfo.tier}`}>
@@ -355,16 +444,20 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
           {isAuthenticated && (
             <select
               aria-label="Track application status"
               className="select"
-              style={{ width: 'auto', minHeight: '40px', padding: '0.35rem 0.7rem', fontSize: '0.84rem' }}
+              style={{ width: 'auto', minHeight: '38px', padding: '0.3rem 0.65rem', fontSize: '0.82rem' }}
               value={currentAppStatus || ''}
               onChange={(e) => {
                 if (e.target.value) {
-                  onStatusChange(job.id, e.target.value as ApplicationStatus);
+                  onStatusChange(
+                    job.id,
+                    e.target.value as ApplicationStatus,
+                    result?.analysis.atsScore ?? null
+                  );
                 }
               }}
             >
@@ -380,11 +473,39 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
           )}
           <button
             type="button"
+            className="icon-btn"
+            title={isFollowingCompany ? `Unfollow ${job.company}` : `Follow ${job.company}`}
+            aria-label={`Follow ${job.company}`}
+            aria-pressed={isFollowingCompany}
+            onClick={() => onToggleFollowCompany(job.company)}
+          >
+            <Star size={16} fill={isFollowingCompany ? '#d97706' : 'none'} color={isFollowingCompany ? '#d97706' : 'currentColor'} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Export deadline to Calendar (.ics)"
+            aria-label="Export deadline to calendar"
+            onClick={() =>
+              downloadIcsEvent({
+                title: `Deadline: ${job.title} at ${job.company}`,
+                description: `Package: ${job.packageDisplay}\nApply: ${job.applyUrl || 'Job Hunter'}`,
+                dateIso: job.deadline,
+                location: job.location,
+                fileName: `${job.company.replace(/\s+/g, '_')}_deadline.ics`,
+              })
+            }
+          >
+            <CalendarPlus size={16} />
+          </button>
+          <button
+            type="button"
             className="btn btn-secondary"
+            style={{ minHeight: '38px', padding: '0.35rem 0.75rem', fontSize: '0.82rem' }}
             onClick={() => onToggleSave(job.id)}
             aria-pressed={isSaved}
           >
-            <Bookmark size={16} fill={isSaved ? 'currentColor' : 'none'} />
+            <Bookmark size={15} fill={isSaved ? 'currentColor' : 'none'} />
             {isSaved ? 'Saved' : 'Save'}
           </button>
           <button type="button" className="icon-btn" aria-label="Close job details" onClick={onClose}>
@@ -397,9 +518,7 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
         {/* Left column: Real-time Job Description */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
           <section>
-            <h2 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem', color: 'var(--text-primary)' }}>
-              Required Skills &amp; Keywords
-            </h2>
+            <h2 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem' }}>Required Skills &amp; Keywords</h2>
             <div className="chip-row">
               {job.skills.map((skill) => {
                 const matched = result?.analysis.matchedKeywords.some(
@@ -416,20 +535,16 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
           </section>
 
           <section>
-            <h2 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem', color: 'var(--text-primary)' }}>
-              Role Description
-            </h2>
-            <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--text-secondary)', whiteSpace: 'pre-line' }}>
+            <h2 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem' }}>Role Description</h2>
+            <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-secondary)', whiteSpace: 'pre-line' }}>
               {job.description}
             </p>
           </section>
 
           {job.responsibilities?.length > 0 && (
             <section>
-              <h2 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem', color: 'var(--text-primary)' }}>
-                Key Responsibilities
-              </h2>
-              <ul style={{ margin: 0, paddingLeft: '1.2rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+              <h2 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem' }}>Key Responsibilities</h2>
+              <ul style={{ margin: 0, paddingLeft: '1.2rem', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
                 {job.responsibilities.map((item, i) => (
                   <li key={i} style={{ marginBottom: '0.35rem' }}>
                     {item}
@@ -441,10 +556,8 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
 
           {job.requirements?.length > 0 && (
             <section>
-              <h2 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem', color: 'var(--text-primary)' }}>
-                Requirements
-              </h2>
-              <ul style={{ margin: 0, paddingLeft: '1.2rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+              <h2 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem' }}>Requirements</h2>
+              <ul style={{ margin: 0, paddingLeft: '1.2rem', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
                 {job.requirements.map((item, i) => (
                   <li key={i} style={{ marginBottom: '0.35rem' }}>
                     {item}
@@ -455,7 +568,7 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
           )}
 
           {job.applyUrl && (
-            <div style={{ paddingTop: '0.5rem' }}>
+            <div style={{ paddingTop: '0.4rem' }}>
               <a
                 href={job.applyUrl}
                 target="_blank"
@@ -463,15 +576,15 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
                 className="btn btn-primary"
               >
                 Apply on Company Portal
-                <ExternalLink size={16} />
+                <ExternalLink size={15} />
               </a>
             </div>
           )}
         </div>
 
-        {/* Right column: AI Career Copilot (ATS + Simulator | Cover Letter | Interview Prep) */}
-        <aside className="ats-panel" aria-label="ATS Analyzer, Cover Letter, and Interview Prep">
-          <div className="tabs tabs-3" role="tablist">
+        {/* Right column: AI Career Copilot */}
+        <aside className="ats-panel" aria-label="ATS Analyzer, Cover Letter, Interview, and Roadmap">
+          <div className="tabs" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }} role="tablist">
             <button
               type="button"
               role="tab"
@@ -479,8 +592,8 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
               className={`tab-btn ${activeTab === 'ats' ? 'active' : ''}`}
               onClick={() => setActiveTab('ats')}
             >
-              <Sparkles size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              ATS &amp; Sim
+              <Sparkles size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+              ATS
             </button>
             <button
               type="button"
@@ -489,8 +602,8 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
               className={`tab-btn ${activeTab === 'cover' ? 'active' : ''}`}
               onClick={() => setActiveTab('cover')}
             >
-              <Mail size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              Cover / DM
+              <Mail size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+              Cover
             </button>
             <button
               type="button"
@@ -499,8 +612,18 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
               className={`tab-btn ${activeTab === 'interview' ? 'active' : ''}`}
               onClick={() => setActiveTab('interview')}
             >
-              <HelpCircle size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+              <HelpCircle size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
               Interview
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'roadmap'}
+              className={`tab-btn ${activeTab === 'roadmap' ? 'active' : ''}`}
+              onClick={() => setActiveTab('roadmap')}
+            >
+              <GraduationCap size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+              Roadmap
             </button>
           </div>
 
@@ -556,18 +679,15 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
                 />
                 <label
                   htmlFor="job-resume-file"
-                  style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.4rem' }}
+                  style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem' }}
                 >
-                  <Upload size={22} color="var(--brand-teal)" />
-                  <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>
+                  <Upload size={21} color="var(--brand-accent)" />
+                  <span style={{ fontSize: '0.86rem', fontWeight: 600 }}>
                     {selectedFile
                       ? `Selected: ${selectedFile.name}`
                       : savedResumeName
                         ? `Active resume: ${savedResumeName} (click to replace)`
                         : 'Drop PDF, DOCX, or TXT resume here'}
-                  </span>
-                  <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                    Max 5 MB · Instant ATS keyword scoring
                   </span>
                 </label>
               </div>
@@ -580,14 +700,10 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
                   disabled={analyzing}
                   onClick={() => runAnalysis()}
                 >
-                  {analyzing ? 'Analyzing Resume...' : result ? 'Re-Run ATS Score' : 'Check ATS Score'}
+                  {analyzing ? 'Analyzing...' : result ? 'Re-Run ATS Score' : 'Check ATS Score'}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setShowPasteBox((v) => !v)}
-                >
-                  <FileText size={16} />
+                <button type="button" className="btn btn-secondary" onClick={() => setShowPasteBox((v) => !v)}>
+                  <FileText size={15} />
                   {showPasteBox ? 'Hide Text' : 'Paste Text'}
                 </button>
               </div>
@@ -618,30 +734,25 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
                   <div className="score-header">
                     <div
                       className="score-ring"
-                      style={
-                        {
-                          '--score': displayScore,
-                          '--ring-color': ringColor,
-                        } as React.CSSProperties
-                      }
+                      style={{ '--score': displayScore, '--ring-color': ringColor } as React.CSSProperties}
                     >
                       <span>{displayScore}</span>
                     </div>
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: '1rem', fontWeight: 700 }}>
+                      <div style={{ fontSize: '0.98rem', fontWeight: 700 }}>
                         {simulatedKeywords.length > 0
                           ? `Simulated: ${displayScore}/100 (+${displayScore - result.analysis.atsScore})`
                           : result.analysis.verdict}
                       </div>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '0.15rem' }}>
-                        Analyzed <strong>{result.resumeFileName}</strong> ({result.analysis.wordCount} words)
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.12rem' }}>
+                        {result.resumeFileName} · {result.analysis.wordCount} words
                       </div>
                       <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
                         <span className="badge badge-source">Engine: {result.analysis.engine}</span>
                         <button
                           type="button"
                           className="badge badge-package"
-                          style={{ cursor: 'pointer', border: '1px solid rgba(16,185,129,0.4)' }}
+                          style={{ cursor: 'pointer' }}
                           onClick={exportTailoredBrief}
                         >
                           <Download size={11} /> Export Brief
@@ -650,7 +761,44 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
                     </div>
                   </div>
 
-                  {/* Interactive What-If ATS Simulator */}
+                  {/* Section-by-Section Audit */}
+                  {result.analysis.sectionAudit && result.analysis.sectionAudit.length > 0 && (
+                    <div
+                      style={{
+                        background: 'var(--bg-surface)',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: '12px',
+                        padding: '0.85rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.6rem',
+                      }}
+                    >
+                      <h3 style={{ margin: 0, fontSize: '0.84rem' }}>Section-by-Section Resume Audit</h3>
+                      {result.analysis.sectionAudit.map((sec) => (
+                        <div key={sec.section} className="bar-row">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem' }}>
+                            <span style={{ fontWeight: 600 }}>{sec.section}</span>
+                            <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)' }}>
+                              {sec.score}% · {sec.status}
+                            </span>
+                          </div>
+                          <div className="bar-track">
+                            <div
+                              className="bar-fill"
+                              style={{
+                                width: `${sec.score}%`,
+                                background: sec.score >= 70 ? '#059669' : sec.score >= 45 ? '#d97706' : '#be123c',
+                              }}
+                            />
+                          </div>
+                          <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{sec.note}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* What-If Simulator */}
                   {result.analysis.missingKeywords.length > 0 && (
                     <div
                       style={{
@@ -660,10 +808,10 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
                         padding: '0.85rem',
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
-                        <h3 style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-warning)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                        <h3 style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-warning)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                           <Sliders size={14} />
-                          What-If Simulator: Toggle Keywords to Add ({result.analysis.missingKeywords.length})
+                          Missing Keywords ({result.analysis.missingKeywords.length})
                         </h3>
                         <button
                           type="button"
@@ -675,9 +823,6 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
                           {copiedKey === 'all-missing' ? 'Copied' : 'Copy all'}
                         </button>
                       </div>
-                      <p style={{ margin: '0 0 0.55rem', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                        Check off missing keywords you can genuinely back up to preview your boosted ATS score:
-                      </p>
                       <div className="chip-row">
                         {result.analysis.missingKeywords.map((kw) => {
                           const checked = simulatedKeywords.includes(kw);
@@ -699,7 +844,7 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
 
                   {result.analysis.matchedKeywords.length > 0 && (
                     <div>
-                      <h3 style={{ margin: '0 0 0.45rem', fontSize: '0.88rem', color: 'var(--text-success)' }}>
+                      <h3 style={{ margin: '0 0 0.4rem', fontSize: '0.85rem', color: 'var(--text-success)' }}>
                         Matched Keywords ({result.analysis.matchedKeywords.length})
                       </h3>
                       <div className="chip-row">
@@ -715,38 +860,23 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
 
                   {result.analysis.tailoredBullets.length > 0 && (
                     <div>
-                      <h3 style={{ margin: '0 0 0.45rem', fontSize: '0.88rem' }}>
-                        Tailored Resume Bullets for This Role
-                      </h3>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                      <h3 style={{ margin: '0 0 0.4rem', fontSize: '0.85rem' }}>Tailored Resume Bullets</h3>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                         {result.analysis.tailoredBullets.map((bullet, idx) => (
                           <div key={idx} className="bullet-card">
                             <span>{bullet}</span>
                             <button
                               type="button"
                               className="icon-btn"
-                              style={{ minWidth: '32px', minHeight: '32px' }}
+                              style={{ minWidth: '30px', minHeight: '30px' }}
                               aria-label="Copy tailored bullet"
                               onClick={() => copyText(bullet, `bullet-${idx}`)}
                             >
-                              {copiedKey === `bullet-${idx}` ? <Check size={14} color="var(--brand-teal)" /> : <Copy size={14} />}
+                              {copiedKey === `bullet-${idx}` ? <Check size={13} color="var(--text-success)" /> : <Copy size={13} />}
                             </button>
                           </div>
                         ))}
                       </div>
-                    </div>
-                  )}
-
-                  {result.analysis.improvements.length > 0 && (
-                    <div>
-                      <h3 style={{ margin: '0 0 0.45rem', fontSize: '0.88rem' }}>Actionable ATS Tips</h3>
-                      <ul style={{ margin: 0, paddingLeft: '1.15rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
-                        {result.analysis.improvements.map((tip, i) => (
-                          <li key={i} style={{ marginBottom: '0.3rem' }}>
-                            {tip}
-                          </li>
-                        ))}
-                      </ul>
                     </div>
                   )}
                 </div>
@@ -756,10 +886,6 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
 
           {activeTab === 'cover' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-              <p style={{ margin: 0, fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
-                Generate a tailored cover letter or crisp LinkedIn recruiter DM using your active resume and this job description.
-              </p>
-
               <div className="form-grid-2">
                 <div className="field">
                   <label htmlFor="cover-format">Format</label>
@@ -783,23 +909,14 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
                   >
                     <option value="Professional">Professional</option>
                     <option value="Enthusiastic">Enthusiastic</option>
-                    <option value="Concise">Concise &amp; Direct</option>
+                    <option value="Concise">Concise</option>
                   </select>
                 </div>
               </div>
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={generatingCover}
-                onClick={handleGenerateCover}
-              >
-                <Sparkles size={16} />
-                {generatingCover
-                  ? 'Drafting...'
-                  : coverFormat === 'cold-dm'
-                    ? 'Generate Recruiter Cold DM'
-                    : 'Generate Tailored Cover Letter'}
+              <button type="button" className="btn btn-primary" disabled={generatingCover} onClick={handleGenerateCover}>
+                <Sparkles size={15} />
+                {generatingCover ? 'Drafting...' : 'Generate Draft'}
               </button>
 
               {coverContent && (
@@ -809,11 +926,11 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      style={{ minHeight: '32px', padding: '0.25rem 0.65rem', fontSize: '0.78rem' }}
+                      style={{ minHeight: '30px', padding: '0.2rem 0.6rem', fontSize: '0.76rem' }}
                       onClick={() => copyText(coverContent, 'cover-copy')}
                     >
-                      {copiedKey === 'cover-copy' ? <Check size={14} /> : <Copy size={14} />}
-                      {copiedKey === 'cover-copy' ? 'Copied' : 'Copy Text'}
+                      {copiedKey === 'cover-copy' ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedKey === 'cover-copy' ? 'Copied' : 'Copy'}
                     </button>
                   </div>
                   <textarea
@@ -830,44 +947,145 @@ export const JobDetailDialog: React.FC<JobDetailDialogProps> = ({
 
           {activeTab === 'interview' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-              <p style={{ margin: 0, fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
-                Practice targeted technical, system design, and behavioral questions tailored to this role and your skill gaps.
-              </p>
+              <div className="tabs">
+                <button
+                  type="button"
+                  className={`tab-btn ${interviewMode === 'questions' ? 'active' : ''}`}
+                  onClick={() => setInterviewMode('questions')}
+                >
+                  <HelpCircle size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                  Practice Questions
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${interviewMode === 'chat' ? 'active' : ''}`}
+                  onClick={() => setInterviewMode('chat')}
+                >
+                  <MessageSquare size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                  Live Mock Chat
+                </button>
+              </div>
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={generatingPrep}
-                onClick={handleGenerateInterview}
-              >
-                <HelpCircle size={16} />
-                {generatingPrep ? 'Generating Questions...' : questions.length ? 'Regenerate Questions' : 'Generate Mock Interview Questions'}
+              {interviewMode === 'questions' ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={generatingPrep}
+                    onClick={handleGenerateInterview}
+                  >
+                    {generatingPrep ? 'Generating...' : questions.length ? 'Regenerate Questions' : 'Generate Role Questions'}
+                  </button>
+                  {questions.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                      <span className="badge badge-source" style={{ alignSelf: 'flex-start' }}>
+                        Engine: {prepEngine}
+                      </span>
+                      {questions.map((q, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            background: 'var(--bg-surface)',
+                            border: '1px solid var(--border-subtle)',
+                            borderRadius: '10px',
+                            padding: '0.8rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.35rem' }}>
+                            <span className="badge badge-package">{q.category}</span>
+                            <span className="badge badge-deadline">{q.focusTopic}</span>
+                          </div>
+                          <div style={{ fontSize: '0.88rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                            {idx + 1}. {q.question}
+                          </div>
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            <strong>Tip:</strong> {q.tip}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {chatHistory.length === 0 ? (
+                    <button type="button" className="btn btn-primary" disabled={chatLoading} onClick={handleStartMockChat}>
+                      <MessageSquare size={15} />
+                      {chatLoading ? 'Starting Interview...' : 'Start Live AI Mock Interview'}
+                    </button>
+                  ) : (
+                    <>
+                      <div className="chat-box">
+                        {chatHistory.map((m, i) => (
+                          <div key={i} className={`chat-msg ${m.role}`}>
+                            {m.score ? (
+                              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-success)', marginBottom: '0.25rem' }}>
+                                Answer Score: {m.score}/10 — {m.feedback}
+                              </div>
+                            ) : m.feedback ? (
+                              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>
+                                {m.feedback}
+                              </div>
+                            ) : null}
+                            <div>{m.content}</div>
+                          </div>
+                        ))}
+                      </div>
+                      <form onSubmit={handleSendChatAnswer} style={{ display: 'flex', gap: '0.45rem' }}>
+                        <input
+                          type="text"
+                          className="input"
+                          placeholder="Type your interview answer..."
+                          value={chatInput}
+                          onChange={(e) => setChatInput(e.target.value)}
+                          disabled={chatLoading}
+                        />
+                        <button type="submit" className="btn btn-primary" disabled={chatLoading || !chatInput.trim()}>
+                          <Send size={15} />
+                        </button>
+                      </form>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'roadmap' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                Generate a focused 3-week study &amp; project roadmap to close your skill gaps for {job.title}.
+              </p>
+              <button type="button" className="btn btn-primary" disabled={generatingRoadmap} onClick={handleGenerateRoadmap}>
+                <GraduationCap size={16} />
+                {generatingRoadmap ? 'Building Roadmap...' : roadmapWeeks.length ? 'Rebuild Roadmap' : 'Build 3-Week Skill Roadmap'}
               </button>
 
-              {questions.length > 0 && (
+              {roadmapWeeks.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                   <span className="badge badge-source" style={{ alignSelf: 'flex-start' }}>
-                    Engine: {prepEngine}
+                    Engine: {roadmapEngine}
                   </span>
-                  {questions.map((q, idx) => (
+                  {roadmapWeeks.map((wk) => (
                     <div
-                      key={idx}
+                      key={wk.week}
                       style={{
                         background: 'var(--bg-surface)',
                         border: '1px solid var(--border-subtle)',
-                        borderRadius: '12px',
+                        borderRadius: '10px',
                         padding: '0.85rem',
                       }}
                     >
-                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.4rem' }}>
-                        <span className="badge badge-package">{q.category}</span>
-                        <span className="badge badge-deadline">{q.focusTopic}</span>
+                      <div style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.35rem' }}>
+                        {wk.week}: {wk.focus}
                       </div>
-                      <div style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: '0.4rem' }}>
-                        {idx + 1}. {q.question}
-                      </div>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                        <strong>Strategy:</strong> {q.tip}
+                      <ul style={{ margin: '0 0 0.45rem', paddingLeft: '1.1rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                        {wk.topics.map((t, idx) => (
+                          <li key={idx}>{t}</li>
+                        ))}
+                      </ul>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-success)', fontWeight: 600 }}>
+                        Mini Project: {wk.miniProject}
                       </div>
                     </div>
                   ))}

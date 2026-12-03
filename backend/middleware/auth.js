@@ -34,6 +34,20 @@ export function serializeUser(user) {
       createdAt: r.createdAt,
     })),
     savedJobIds: user.savedJobIds || [],
+    followedCompanies: user.followedCompanies || [],
+    weeklyGoal: user.weeklyGoal || 5,
+    savedSearches: (user.savedSearches || []).map((s) => ({
+      id: s._id.toString(),
+      name: s.name,
+      q: s.q,
+      skill: s.skill,
+      role: s.role,
+      location: s.location,
+      minPackage: s.minPackage,
+      remoteOnly: s.remoteOnly,
+      emailAlert: s.emailAlert,
+      createdAt: s.createdAt,
+    })),
   };
 }
 
