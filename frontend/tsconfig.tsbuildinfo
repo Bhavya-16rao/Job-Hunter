@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts","./src/components/applicationtrackerview.tsx","./src/components/authdialog.tsx","./src/components/authpage.tsx","./src/components/jobdetaildialog.tsx","./src/components/postjobdialog.tsx","./src/components/resumedialog.tsx"],"version":"5.9.3"}
